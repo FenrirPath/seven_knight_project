@@ -1,171 +1,237 @@
 import streamlit as st
 import pandas as pd
+from typing import List, Dict, Optional, Any
 
-# ตั้งค่าหน้าเว็บ
-st.set_page_config(page_title="Gear Finder Pro", layout="wide")
+# --- Constants & Configuration ---
+PAGE_TITLE = "Best Fit For Who?(DEMO) Patch 11/28 "
+DATA_FILE = 'data.xlsx'
 
-st.title("🛡️ Best Fit For Who? Patch 11/28  Ref. Data form Acid Aqua")
-st.write("ระบบสำหรับค้นหาตัวละครที่เหมาะกับอุปกรณ์")
+# Column Mappings (Centralized for easy maintenance)
+COL_NAME = 'Name'
+COL_TYPE = 'Type'
+COL_SET = 'เซ็ตหลัก'  # Main Set
+COL_WEAPON_STATS = ['Main Stat Weapon 1', 'Main Stat Weapon 2', 'Main Stat Weapon 3']
+COL_ARMOR_STATS = ['Main Stat Armor 1', 'Main Stat Armor 2', 'Main Stat Armor 3']
 
-# --- 1. โหลดข้อมูล ---
+# Scoring Constants
+BASE_SCORE = 10
+MAX_SUBSTATS = 4
+TOP_RESULTS_COUNT = 10
+
+# Options
+GEAR_TYPE_WEAPON = 'Weapon'
+GEAR_TYPE_ARMOR = 'Armor'
+
+STATS_ARMOR_MAIN = [
+    'Dmg Reduce', 'Block Rate', 'Atk%', 'Def%', 'Hp%', 'Effect Res'
+]
+STATS_WEAPON_MAIN = [
+    'Weak Rate', 'Crit Rate', 'Crit Dmg', 'Atk%', 'Def%', 'Hp%', 
+    'Effect Hit Rate'
+]
+
+# --- Data Layer ---
 @st.cache_data
-def load_data():
+def load_gear_data(file_path: str) -> Optional[pd.DataFrame]:
+    """
+    Loads and preprocesses the gear data from Excel.
+    """
     try:
-        df = pd.read_excel('data.xlsx', header=1)
-        df.rename(columns={df.columns[0]: 'Name'}, inplace=True)
-        df = df.fillna(0)
+        # Load header from index 1 as per original logic
+        df = pd.read_excel(file_path, header=1)
+        
+        # Standardize column names
+        df.rename(columns={df.columns[0]: COL_NAME}, inplace=True)
         df.columns = df.columns.str.strip()
-        if 'Type' in df.columns:
-            df['Type'] = df['Type'].astype(str).str.strip()
+        
+        # Clean data
+        df = df.fillna(0)
+        if COL_TYPE in df.columns:
+            df[COL_TYPE] = df[COL_TYPE].astype(str).str.strip()
+            
         return df
     except FileNotFoundError:
         return None
-
-df = load_data()
-
-if df is None:
-    st.error("ไม่พบไฟล์ 'data.xlsx' กรุณาวางไฟล์ไว้ในโฟลเดอร์เดียวกับ app.py")
-    st.stop()
-
-# --- 2. Sidebar: ตัวเลือกหลัก ---
-st.sidebar.header("🔍 เงื่อนไขหลัก")
-
-all_types = df['Type'].unique().tolist() if 'Type' in df.columns else []
-all_sets = df['เซ็ตหลัก'].unique().tolist() if 'เซ็ตหลัก' in df.columns else []
-
-gear_type = st.sidebar.radio("เลือกประเภทอุปกรณ์", options=['Weapon', 'Armor'])
-if gear_type == 'Weapon':
-    char_type = st.sidebar.selectbox("เลือกสายตัวละคร (Type)", options=all_types)
-item_set = st.sidebar.selectbox("เลือกเซ็ต (Set)", options=all_sets)
-
-if gear_type == 'Armor':
-    possible_main_stats = [
-        'Dmg Reduce', 'Block Rate','Atk%', 'Def%', 'Hp%', 'Effect Res'
-    ]
-else:
-    possible_main_stats = [
-        'Weak Rate', 'Crit Rate', 'Crit Dmg', 'Atk%', 'Def%', 'Hp%', 
-        'Effect Hit Rate'
-    ]
-
-main_stat = st.sidebar.selectbox("Main Stat", options=possible_main_stats)
-
-st.sidebar.markdown("---")
-
-# ... (ส่วนบนเหมือนเดิม) ...
-
-# --- 3. Sidebar: Sub Stats แบบเลือกแล้วค่อยกำหนดน้ำหนัก (กันซ้ำ) ---
-st.sidebar.header("กำหนด Sub Stats & จำนวนครั้งที่ตีลง")
-
-# หาคอลัมน์ตัวเลข
-numeric_cols = df.select_dtypes(include=['number']).columns.tolist()
-
-# 1. ใช้ Multiselect เพื่อเลือก Stat (ระบบจะกันซ้ำให้อัตโนมัติ)
-selected_stats_list = st.sidebar.multiselect(
-    "เลือก Sub Stats (สูงสุด 4 ค่า)",
-    options=sorted(numeric_cols),
-    default=[],  # ค่าเริ่มต้น
-    max_selections=4         # บังคับว่าเลือกได้ไม่เกิน 4 อัน
-)
-
-selected_sub_stats = [] # เตรียมเก็บค่าสำหรับนำไปคำนวณ
-
-# 2. วนลูปสร้างช่องใส่น้ำหนักตามจำนวนที่เลือก
-if selected_stats_list:
-    st.sidebar.markdown("---")
-    st.sidebar.caption("จำนวนครั้งที่ตีลง (0-5)")
-    
-    for stat in selected_stats_list:
-        # แบ่งคอลัมน์: ซ้าย(ชื่อ Stat) ขวา(ช่องใส่เลข)
-        col1, col2 = st.sidebar.columns([0.6, 0.4])
-        
-        with col1:
-            # จัดกึ่งกลางแนวตั้งเพื่อให้ตรงกับช่องใส่เลข
-            st.markdown(f"<div style='padding-top: 10px;'><b>{stat}</b></div>", unsafe_allow_html=True)
-            
-        with col2:
-            weight = st.selectbox(
-                "Weight",
-                options=[0, 1, 2, 3, 4, 5], # ตัวเลือก 0 ถึง 5
-                index=0, # ค่าเริ่มต้นให้เลือกที่เลข 1 (index 1)
-                key=f"weight_{stat}",
-                label_visibility="collapsed" # ซ่อนป้ายชื่อหัวข้อ
-            )
-        
-        # เก็บข้อมูลลง list เพื่อส่งไปคำนวณ
-        selected_sub_stats.append({'name': stat, 'weight': weight})
-
-# --- 4. ฟังก์ชันประมวลผล (อัปเกรดให้รองรับ Weight) ---
-def find_best_gear_weighted(df, char_type, item_set, gear_type, main_stat, sub_stat_config):
-    # sub_stat_config คือ list ของ dict เช่น [{'name': 'Spd', 'weight': 5}, ...]
-    
-    # 1. เช็คคอลัมน์
-    if gear_type == 'Weapon':
-        check_cols = ['Main Stat Weapon 1', 'Main Stat Weapon 2', 'Main Stat Weapon 3']
-    else:
-        check_cols = ['Main Stat Armor 1', 'Main Stat Armor 2', 'Main Stat Armor 3']
-
-    # 2. กรองข้อมูล
-    try:
-        type_mask = df['Type'] == char_type
-        main_stat_mask = df[check_cols].eq(main_stat).any(axis=1)
-        item_set_mask = df['เซ็ตหลัก'] == item_set  
-
-        if gear_type == 'Weapon':
-            final_mask = type_mask & main_stat_mask & item_set_mask
-        else:
-            final_mask = main_stat_mask & item_set_mask
-        
-        valid_df = df[final_mask].copy()
     except Exception as e:
-        return f"Error filtering: {e}"
-    
-    if valid_df.empty:
+        st.error(f"Error loading data: {e}")
         return None
 
-    # 3. คำนวณคะแนนแบบถ่วงน้ำหนัก (Weighted Score)
-    scores = pd.Series(10, index=valid_df.index)
+# --- Business Logic ---
+def calculate_gear_score(df: pd.DataFrame, substat_config: List[Dict[str, Any]]) -> pd.Series:
+    """
+    Calculates weighted scores for the gear based on selected substats.
+    Formula: Base(10) + Sum(StatValue * (Weight + 1))
+    """
+    scores = pd.Series(BASE_SCORE, index=df.index)
     
-    for item in sub_stat_config:
-        stat = item['name']
-        wt = item['weight']
-        if stat in valid_df.columns:
-            if pd.api.types.is_numeric_dtype(valid_df[stat]):
-                # สูตร: ค่า Stat * น้ำหนักที่เลือก
-                scores += (valid_df[stat] * (wt+1))
+    for config in substat_config:
+        stat_name = config['name']
+        weight = config['weight']
+        
+        if stat_name in df.columns and pd.api.types.is_numeric_dtype(df[stat_name]):
+            # Vectorized calculation for performance
+            scores += (df[stat_name] * (weight + 1))
+            
+    return scores
 
-    valid_df['Total Equipment Score'] = scores
-    
-    # จัดเตรียมคอลัมน์แสดงผล
-    sub_stat_names = [item['name'] for item in sub_stat_config]
-    show_cols = ['Name', 'Type', 'Total Equipment Score']
-    # กรองเฉพาะคอลัมน์ที่มีจริงป้องกัน Error
-    show_cols = [c for c in show_cols if c in valid_df.columns]
-    # เอาคอลัมน์ซ้ำออก (เผื่อ user เลือก stat เดียวกัน 2 แถว)
-    show_cols = list(dict.fromkeys(show_cols))
-    
-    return valid_df[show_cols].sort_values(by='Total Equipment Score', ascending=False).head(10)
+def find_best_gear(
+    df: pd.DataFrame, 
+    criteria: Dict[str, Any], 
+    substat_config: List[Dict[str, Any]]
+) -> pd.DataFrame:
+    """
+    Filters the dataframe and returns the top scoring items.
+    """
+    gear_type = criteria['gear_type']
+    target_set = criteria['item_set']
+    target_main_stat = criteria['main_stat']
+    char_type = criteria.get('char_type')
 
-# --- 5. ปุ่มกดและแสดงผล ---
-if st.sidebar.button('🚀 ค้นหาอุปกรณ์'):
-    if gear_type == 'Weapon':
-        st.subheader(f"ผลลัพธ์: {char_type} | {gear_type} | Set: {item_set}")
-    else:
-        st.subheader(f"ผลลัพธ์: {gear_type} | Set: {item_set}")
-    st.caption("คะแนน Total Equipment Score คำนวณจาก (Score Stat x จำนวนครั้งที่ตีลง) รวมกัน")
-
-    if gear_type == 'Weapon':
-        result = find_best_gear_weighted(df, char_type, item_set, gear_type, main_stat, selected_sub_stats)
-    else:
-        result = find_best_gear_weighted(df, '', item_set, gear_type, main_stat, selected_sub_stats)
+    # Determine which columns to check for Main Stat
+    cols_to_check = COL_WEAPON_STATS if gear_type == GEAR_TYPE_WEAPON else COL_ARMOR_STATS
     
-    if isinstance(result, str):
-        st.error(result)
-    elif result is None:
-        st.warning("ไม่พบตัวละครที่เหมาะสม")
+    # 1. Base Filter: Set and Main Stat
+    try:
+        # Check if main stat exists in ANY of the designated columns
+        main_stat_mask = df[cols_to_check].eq(target_main_stat).any(axis=1)
+        set_mask = df[COL_SET] == target_set
+        
+        final_mask = main_stat_mask & set_mask
+
+        # 2. Conditional Filter: Character Type (Weapons only)
+        if gear_type == GEAR_TYPE_WEAPON and char_type:
+            type_mask = df[COL_TYPE] == char_type
+            final_mask = final_mask & type_mask
+        
+        filtered_df = df[final_mask].copy()
+        
+    except KeyError as e:
+        st.error(f"Data missing expected columns: {e}")
+        return pd.DataFrame()
+
+    if filtered_df.empty:
+        return pd.DataFrame()
+
+    # 3. Calculate Scores
+    filtered_df['Total Equipment Score'] = calculate_gear_score(filtered_df, substat_config)
+
+    # 4. formatting Output
+    display_cols = [COL_NAME, COL_TYPE, 'Total Equipment Score']
+    # Add selected substats to display for clarity, if they exist
+    substat_names = [item['name'] for item in substat_config]
+    display_cols.extend([col for col in substat_names if col in filtered_df.columns])
+    
+    # Remove duplicates and ensure columns exist
+    final_cols = [c for c in list(dict.fromkeys(display_cols)) if c in filtered_df.columns]
+    
+    return filtered_df[final_cols].sort_values(by='Total Equipment Score', ascending=False).head(TOP_RESULTS_COUNT)
+
+# --- UI Components ---
+def render_sidebar(df: pd.DataFrame) -> tuple:
+    """
+    Renders the sidebar and returns all user inputs as a tuple of (criteria, substat_config).
+    """
+    st.sidebar.header("🔍 Search Criteria")
+
+    # Extract dynamic options
+    all_types = df[COL_TYPE].unique().tolist() if COL_TYPE in df.columns else []
+    all_sets = df[COL_SET].unique().tolist() if COL_SET in df.columns else []
+
+    # 1. Primary Selection
+    gear_type = st.sidebar.radio("Gear Type", options=[GEAR_TYPE_WEAPON, GEAR_TYPE_ARMOR])
+    
+    char_type = None
+    if gear_type == GEAR_TYPE_WEAPON:
+        char_type = st.sidebar.selectbox("Character Type", options=all_types)
+    
+    item_set = st.sidebar.selectbox("Set", options=all_sets)
+
+    # 2. Main Stat Selection
+    stat_options = STATS_WEAPON_MAIN if gear_type == GEAR_TYPE_WEAPON else STATS_ARMOR_MAIN
+    main_stat = st.sidebar.selectbox("Main Stat", options=stat_options)
+
+    st.sidebar.markdown("---")
+    st.sidebar.header("Sub Stats & Weights")
+
+    # 3. Sub Stat Selection
+    numeric_cols = sorted(df.select_dtypes(include=['number']).columns.tolist())
+    selected_stats_list = st.sidebar.multiselect(
+        f"Select Sub Stats (Max {MAX_SUBSTATS})",
+        options=numeric_cols,
+        default=[],
+        max_selections=MAX_SUBSTATS
+    )
+
+    # 4. Weight Configuration
+    substat_config = []
+    if selected_stats_list:
+        st.sidebar.markdown("---")
+        st.sidebar.caption("Upgrade Frequency (0-5)")
+        
+        for stat in selected_stats_list:
+            col_label, col_input = st.sidebar.columns([0.6, 0.4])
+            with col_label:
+                st.markdown(f"<div style='padding-top: 10px;'><b>{stat}</b></div>", unsafe_allow_html=True)
+            with col_input:
+                weight = st.selectbox(
+                    "Weight", 
+                    options=[0, 1, 2, 3, 4, 5], 
+                    key=f"weight_{stat}", 
+                    label_visibility="collapsed"
+                )
+            substat_config.append({'name': stat, 'weight': weight})
+
+    criteria = {
+        'gear_type': gear_type,
+        'char_type': char_type,
+        'item_set': item_set,
+        'main_stat': main_stat
+    }
+
+    return criteria, substat_config
+
+def display_results(result_df: pd.DataFrame, criteria: Dict[str, Any]):
+    """
+    Renders the results area.
+    """
+    gear_type = criteria['gear_type']
+    item_set = criteria['item_set']
+    char_type = criteria.get('char_type')
+
+    # Dynamic Header
+    if gear_type == GEAR_TYPE_WEAPON:
+        header_text = f"Results: {char_type} | {gear_type} | Set: {item_set}"
     else:
-        st.success(f"พบ {len(result)} รายการ")
-        st.dataframe(
-            result,
-            use_container_width=True
-        )
+        header_text = f"Results: {gear_type} | Set: {item_set}"
+    
+    st.subheader(header_text)
+    st.caption("Score Calculation: Base(10) + Σ (Stat Value × (Upgrade Count + 1))")
+
+    if result_df.empty:
+        st.warning("No matching characters or gear found.")
+    else:
+        st.success(f"Found {len(result_df)} matches")
+        st.dataframe(result_df, use_container_width=True)
+
+# --- Main Application ---
+def main():
+    st.set_page_config(page_title=PAGE_TITLE, layout="wide")
+    st.title(f"🛡️ {PAGE_TITLE}")
+    st.write("System for finding the best fit character for your gear. Reference data from Acid Aqua google sheet")
+
+    df = load_gear_data(DATA_FILE)
+
+    if df is None:
+        st.error(f"File '{DATA_FILE}' not found. Please ensure it is in the same directory.")
+        st.stop()
+
+    # Setup Sidebar and get user input
+    criteria, substat_config = render_sidebar(df)
+
+    # Process Action
+    if st.sidebar.button('Calculate'):
+        results = find_best_gear(df, criteria, substat_config)
+        display_results(results, criteria)
+
+if __name__ == "__main__":
+    main()
